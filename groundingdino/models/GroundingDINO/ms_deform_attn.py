@@ -50,14 +50,22 @@ class MultiScaleDeformableAttnFunction(Function):
         im2col_step,
     ):
         ctx.im2col_step = im2col_step
-        output = _C.ms_deform_attn_forward(
-            value,
-            value_spatial_shapes,
-            value_level_start_index,
-            sampling_locations,
-            attention_weights,
-            ctx.im2col_step,
-        )
+        if "_C" in globals() and value.is_cuda:
+            output = _C.ms_deform_attn_forward(
+                value,
+                value_spatial_shapes,
+                value_level_start_index,
+                sampling_locations,
+                attention_weights,
+                ctx.im2col_step,
+            )
+        else:
+            output = multi_scale_deformable_attn_pytorch(
+                value,
+                value_spatial_shapes,
+                sampling_locations,
+                attention_weights,
+            )
         ctx.save_for_backward(
             value,
             value_spatial_shapes,

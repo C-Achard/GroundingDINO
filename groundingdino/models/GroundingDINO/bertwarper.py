@@ -24,9 +24,68 @@ class BertModelWarper(nn.Module):
         self.encoder = bert_model.encoder
         self.pooler = bert_model.pooler
 
-        self.get_extended_attention_mask = bert_model.get_extended_attention_mask
+        self._bert_get_extended_attention_mask = bert_model.get_extended_attention_mask
         self.invert_attention_mask = bert_model.invert_attention_mask
-        self.get_head_mask = bert_model.get_head_mask
+        
+        if hasattr(bert_model, "get_head_mask"):
+            self.get_head_mask = bert_model.get_head_mask
+        else:
+            self.get_head_mask = self._get_head_mask_compat
+
+    def get_extended_attention_mask(self, attention_mask, input_shape, device=None):
+        """
+        Compatibility wrapper for transformers versions where
+        get_extended_attention_mask(..., third_arg) changed from device to dtype.
+        """
+        try:
+            return self._bert_get_extended_attention_mask(
+                attention_mask,
+                input_shape,
+                device,
+            )
+        except TypeError:
+            dtype = self.embeddings.word_embeddings.weight.dtype
+            return self._bert_get_extended_attention_mask(
+                attention_mask,
+                input_shape,
+                dtype=dtype,
+            )
+    
+    def _get_head_mask_compat(
+        self,
+        head_mask,
+        num_hidden_layers: int,
+        is_attention_chunked: bool = False,
+    ):
+        """
+        Compatibility fallback for newer transformers versions where BertModel
+        no longer exposes get_head_mask(...).
+
+        Returns the same kind of per-layer head mask structure expected by
+        BertEncoder:
+          - if head_mask is None: list[None] with length num_hidden_layers
+          - if head_mask is 1D: [num_layers, 1, num_heads, 1, 1]
+          - if head_mask is 2D: [num_layers, 1, num_heads, 1, 1]
+        """
+        if head_mask is None:
+            return [None] * num_hidden_layers
+
+        if head_mask.dim() == 1:
+            head_mask = head_mask.unsqueeze(0).unsqueeze(0).unsqueeze(-1).unsqueeze(-1)
+            head_mask = head_mask.expand(num_hidden_layers, -1, -1, -1, -1)
+
+        elif head_mask.dim() == 2:
+            head_mask = head_mask.unsqueeze(1).unsqueeze(-1).unsqueeze(-1)
+
+        else:
+            raise ValueError(
+                f"head_mask must have dimension 1 or 2, got shape={tuple(head_mask.shape)}"
+            )
+
+        if is_attention_chunked:
+            head_mask = head_mask.unsqueeze(-1)
+
+        return head_mask.to(dtype=self.embeddings.word_embeddings.weight.dtype)
 
     def forward(
         self,
